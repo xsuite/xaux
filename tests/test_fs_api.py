@@ -14,6 +14,108 @@ import xaux.fs  # to set test flags
 
 from test_fs import _afs_test_path, _eos_test_path
 
+
+@pytest.mark.parametrize("source_type", [str, Path, xaux.fs.FsPath])
+def test_move_local_directory(tmp_path, source_type):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "data").write_text("measurement")
+    destination = tmp_path / "destination"
+
+    xaux.fs.mv(source_type(source), destination)
+
+    assert not source.exists()
+    assert (destination / "data").read_text() == "measurement"
+
+
+@pytest.mark.parametrize("follow_symlinks", [True, False])
+def test_move_directory_link(tmp_path, follow_symlinks):
+    directory = tmp_path / "directory"
+    directory.mkdir()
+    (directory / "data").write_text("measurement")
+    source = tmp_path / "source"
+    source.symlink_to(directory, target_is_directory=True)
+    destination = tmp_path / "destination"
+
+    xaux.fs.FsPath(source).move_to(destination, follow_symlinks=follow_symlinks)
+
+    assert (directory / "data").read_text() == "measurement"
+    assert not source.is_symlink()
+    assert destination.is_symlink() == (not follow_symlinks)
+    assert (destination / "data").read_text() == "measurement"
+
+
+def test_copy_directory_link_without_following(tmp_path):
+    directory = tmp_path / "directory"
+    directory.mkdir()
+    source = tmp_path / "source"
+    source.symlink_to(directory, target_is_directory=True)
+    destination = tmp_path / "destination"
+
+    xaux.fs.cp(source, destination, follow_symlinks=False)
+
+    assert source.is_symlink()
+    assert destination.is_symlink()
+    assert destination.resolve() == directory
+
+
+@pytest.mark.parametrize("operation", [xaux.fs.cp, xaux.fs.mv])
+@pytest.mark.parametrize("destination", ["source", "parent/source", "directory", "alias", "parent"])
+def test_copy_directory_link_rejects_same_target(tmp_path, operation, destination):
+    directory = tmp_path / "directory"
+    directory.mkdir()
+    source = tmp_path / "source"
+    source.symlink_to(directory, target_is_directory=True)
+    (tmp_path / "parent").symlink_to(tmp_path, target_is_directory=True)
+    (tmp_path / "alias").symlink_to(directory, target_is_directory=True)
+
+    with pytest.raises(OSError, match="same file"):
+        operation(source, tmp_path / destination, follow_symlinks=False)
+
+    assert source.is_symlink()
+    assert source.resolve() == directory
+    assert not list(directory.iterdir())
+
+
+def test_move_directory_link_into_other_directory(tmp_path):
+    directory = tmp_path / "directory"
+    directory.mkdir()
+    source = tmp_path / "source"
+    source.symlink_to(directory, target_is_directory=True)
+    destination = tmp_path / "destination"
+    destination.mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(destination, target_is_directory=True)
+
+    xaux.fs.mv(source, alias, follow_symlinks=False)
+
+    assert not source.is_symlink()
+    assert (destination / source.name).is_symlink()
+    assert (destination / source.name).resolve() == directory
+
+
+def test_move_broken_link_without_following(tmp_path):
+    source = tmp_path / "source"
+    source.symlink_to(tmp_path / "missing")
+    destination = tmp_path / "destination"
+
+    xaux.fs.mv(source, destination, follow_symlinks=False)
+
+    assert not source.is_symlink()
+    assert destination.is_symlink()
+    assert os.readlink(destination) == str(tmp_path / "missing")
+
+
+def test_move_keeps_source_on_copy_error(tmp_path):
+    source = tmp_path / "source"
+    source.write_text("measurement")
+
+    with pytest.raises(OSError):
+        xaux.fs.mv(str(source), tmp_path / "missing" / "destination")
+
+    assert source.read_text() == "measurement"
+
+
 def test_fs_methods():
     all_stat_fields = [k for k in os.stat_result.__dict__ if k.startswith('st_')]
     test_stats = Path('test_fs_api.py').stat()
