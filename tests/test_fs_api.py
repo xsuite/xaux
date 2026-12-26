@@ -59,6 +59,41 @@ def test_copy_directory_link_without_following(tmp_path):
     assert destination.resolve() == directory
 
 
+@pytest.mark.parametrize("operation", [xaux.fs.cp, xaux.fs.mv])
+@pytest.mark.parametrize("destination", ["source", "parent/source", "directory", "alias", "parent"])
+def test_copy_directory_link_rejects_same_target(tmp_path, operation, destination):
+    directory = tmp_path / "directory"
+    directory.mkdir()
+    source = tmp_path / "source"
+    source.symlink_to(directory, target_is_directory=True)
+    (tmp_path / "parent").symlink_to(tmp_path, target_is_directory=True)
+    (tmp_path / "alias").symlink_to(directory, target_is_directory=True)
+
+    with pytest.raises(OSError, match="same file"):
+        operation(source, tmp_path / destination, follow_symlinks=False)
+
+    assert source.is_symlink()
+    assert source.resolve() == directory
+    assert not list(directory.iterdir())
+
+
+def test_move_directory_link_into_other_directory(tmp_path):
+    directory = tmp_path / "directory"
+    directory.mkdir()
+    source = tmp_path / "source"
+    source.symlink_to(directory, target_is_directory=True)
+    destination = tmp_path / "destination"
+    destination.mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(destination, target_is_directory=True)
+
+    xaux.fs.mv(source, alias, follow_symlinks=False)
+
+    assert not source.is_symlink()
+    assert (destination / source.name).is_symlink()
+    assert (destination / source.name).resolve() == directory
+
+
 def test_move_broken_link_without_following(tmp_path):
     source = tmp_path / "source"
     source.symlink_to(tmp_path / "missing")

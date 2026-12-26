@@ -151,6 +151,9 @@ def _loop_sources_and_verify(sources, target, follow_symlinks):
         else:
             if target.exists():
                 if target.is_dir():
+                    # Appending the name first would copy a directory link into its own target.
+                    if not follow_symlinks and target == src:
+                        raise OSError(f"cp: '{src}' and '{target}' are the same file\n")
                     this_target = target / src.name
                 else:
                     # We are overwriting the target
