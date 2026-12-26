@@ -61,7 +61,7 @@ def cp(*args, recursive=False, follow_symlinks=True, **kwargs):
     if not recursive:
         new_sources = []
         for src in sources:
-            if src.is_dir():
+            if _copy_as_directory(src, follow_symlinks):
                 this_stdout += f"cp: -r not specified; omitting directory '{src}'"
             else:
                 new_sources.append(src)
@@ -69,7 +69,7 @@ def cp(*args, recursive=False, follow_symlinks=True, **kwargs):
 
     # Match target for each source and verify the syntax
     # t_new = time.time(); print(f"Before loop ({int(1e3*(t_new-t_prev))}ms)"); t_prev = t_new
-    sources_targets = _loop_sources_and_verify(sources, target)
+    sources_targets = _loop_sources_and_verify(sources, target, follow_symlinks)
     # t_new = time.time(); print(f"After loop ({int(1e3*(t_new-t_prev))}ms)"); t_prev = t_new
     # print(f"{sources_targets=}")
 
@@ -113,12 +113,13 @@ def cp(*args, recursive=False, follow_symlinks=True, **kwargs):
 # If follow_symlinks=False, same as cp -P (hence a link is copied instead of its contents)
 def mv(*args, follow_symlinks=True, **kwargs):
     stdout = cp(*args, recursive=True, follow_symlinks=follow_symlinks, **kwargs)
-    # If we got here, then the copy was successful
+    # Remove the source entry after a successful copy. Never recurse into a link target.
     for arg in args[:-1]:
-        if arg.is_dir():
-            arg.rmtree()
+        src = FsPath(arg).expanduser()
+        if not src.is_symlink() and src.is_dir():
+            src.rmtree()
         else:
-            arg.unlink()
+            src.unlink()
     return stdout
 
 
@@ -126,10 +127,14 @@ def mv(*args, follow_symlinks=True, **kwargs):
 # Low-level functions
 # ===================
 
-def _loop_sources_and_verify(sources, target):
+def _copy_as_directory(src, follow_symlinks):
+    return (follow_symlinks or not src.is_symlink()) and src.is_dir()
+
+
+def _loop_sources_and_verify(sources, target, follow_symlinks):
     src_target_recursive = []
     for src in sources:
-        if src.is_dir():
+        if _copy_as_directory(src, follow_symlinks):
             if target.exists():
                 if not target.is_dir():
                     raise OSError(f"cp: cannot overwrite non-directory '{target}' with directory '{src}'\n")
@@ -187,8 +192,8 @@ def _cp_regular(sources_targets, follow_symlinks, **kwargs):
                 this_stdout = copy2(src.as_posix(), target.as_posix(), follow_symlinks=follow_symlinks)
                 if this_stdout is not None:
                     stdout += this_stdout
-                # Verify the files exist
-                if not target.exists():
+                # A copied link can be dangling at the destination.
+                if not (target.exists() if follow_symlinks else target.lexists()):
                     stderr += f"Failed {cmd_mess}:\n"
                     stderr += f"   Target {target} does not exist.\n"
             except Exception as e:
